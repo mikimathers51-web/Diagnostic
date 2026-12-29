@@ -1,0 +1,77 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ekstrak ZIP
+        run: unzip -o DiagnosaHP_App_Flutter.zip -x ".github/*"
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.24.5"
+          channel: stable
+          cache: true
+
+      - name: Scaffold Flutter Android platform files
+        run: |
+          set -e
+          # Generate full Android platform tree without wiping our sources
+          flutter create --project-name diagnosa_hp --org com.diagnosahp --platforms=android /tmp/flutter_scaffold
+          # Merge generated platform files that we don't vendor fully
+          mkdir -p android/gradle/wrapper
+          cp -n /tmp/flutter_scaffold/android/gradle/wrapper/* android/gradle/wrapper/ 2>/dev/null || true
+          cp -n /tmp/flutter_scaffold/android/gradlew android/ 2>/dev/null || true
+          cp -n /tmp/flutter_scaffold/android/gradlew.bat android/ 2>/dev/null || true
+          # Ensure default icon exists if missing
+          if [ ! -d android/app/src/main/res/mipmap-hdpi ]; then
+            cp -r /tmp/flutter_scaffold/android/app/src/main/res/mipmap-* android/app/src/main/res/ 2>/dev/null || true
+          fi
+          # Keep our AndroidManifest, build.gradle, MainActivity, styles
+          # Ensure local.properties is not required by flutter tool in CI
+          echo "flutter.sdk=$FLUTTER_ROOT" > android/local.properties
+
+      - name: Flutter pub get
+        run: flutter pub get
+
+      - name: Analyze (non-blocking)
+        run: flutter analyze --no-fatal-infos || true
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnosa-hp-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Release on tag
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/app/outputs/flutter-apk/app-release.apk
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
