@@ -18,26 +18,25 @@ jobs:
 
       - name: Ekstrak ZIP
         run: |
-          echo "Isi repository:"; ls -la
-          shopt -s nullglob nocaseglob
-          zips=(*.zip)
-          if [ -f pubspec.yaml ]; then
-            echo "File sudah terekstrak, lanjut build."
-            exit 0
-          fi
-          if [ ${#zips[@]} -ne 1 ]; then
-            echo "::error::Harus ada tepat 1 file ZIP di halaman utama repo (ditemukan ${#zips[@]})."
-            exit 1
-          fi
-          unzip -o "${zips[0]}" -x ".github/*"
           if [ ! -f pubspec.yaml ]; then
-            p=$(find . -name pubspec.yaml -not -path "./.git/*" | head -n 1)
+            # buka ZIP, termasuk ZIP di dalam ZIP, di folder sementara
+            work=$(mktemp -d)
+            cp ./*.zip "$work/"
+            for level in 1 2 3; do
+              find "$work" -name "*.zip" | while read -r z; do
+                unzip -oq "$z" -d "${z%.zip}" && rm "$z"
+              done
+            done
+            p=$(find "$work" -name pubspec.yaml | head -n 1)
             if [ -z "$p" ]; then
-              echo "::error::pubspec.yaml tidak ada di dalam ZIP."
+              echo "::error::pubspec.yaml tidak ditemukan di dalam ZIP."
               exit 1
             fi
-            cp -a "$(dirname "$p")/." .
+            src=$(dirname "$p")
+            rm -rf "$src/.github"
+            cp -a "$src/." .
           fi
+          ls -la
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -95,4 +94,5 @@ jobs:
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
           
