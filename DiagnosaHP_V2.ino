@@ -64,6 +64,8 @@ static const char* SERVICE_UUID = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E";
 static const char* RX_UUID      = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E";
 static const char* TX_UUID      = "6E400003-B5A3-F393-E0A9-E50E24DCCA9E";
 static const char* STATUS_UUID  = "6E400004-B5A3-F393-E0A9-E50E24DCCA9E";
+static const char* DATA_UUID    = "6E400005-B5A3-F393-E0A9-E50E24DCCA9E";
+NimBLECharacteristic* dataCharacteristic = nullptr;
 
 HardwareSerial PhoneUART(UART_PORT);
 NimBLECharacteristic* txCharacteristic = nullptr;
@@ -417,6 +419,19 @@ void smartPowerSetup() {
                 INA_SHUNT_OHMS);
 }
 
+// 50 sampel/detik, dikirim per 10 sampel (20 byte, uint16 mA)
+static uint16_t pwrBatch[10];
+static uint8_t  pwrBatchN = 0;
+static uint32_t pwrLastRecord = 0;
+
+static void pwrFlush() {
+  if (pwrBatchN && dataCharacteristic) {
+    dataCharacteristic->setValue((uint8_t*)pwrBatch, pwrBatchN * 2);
+    dataCharacteristic->notify();
+  }
+  pwrBatchN = 0;
+}
+
 void smartPowerSample() {
   if (!pwrSensorOk) {
     pwrCurrentMa = 0;
@@ -439,6 +454,12 @@ void smartPowerSample() {
   if (!pwrEnabled) return;
   uint32_t now = millis() | 1; // tidak pernah 0
 
+  if (millis() - pwrLastRecord >= 20) {
+    pwrLastRecord = millis();
+    pwrBatch[pwrBatchN++] = (uint16_t)pwrCurrentMa;
+    if (pwrBatchN >= 10) pwrFlush();
+  }
+
   if (pwrLimitMa > 0 && pwrCurrentMa > (float)pwrLimitMa) {
     if (!pwrOverSince) pwrOverSince = now;
   } else {
@@ -454,6 +475,7 @@ void smartPowerSample() {
       (pwrHardSince && now - pwrHardSince >= PWR_HARD_DELAY_MS)) {
     pwrApplyMosfet(false);
     pwrOvercurrent = true;
+    pwrFlush(); // kirim lonjakan terakhir
     Serial.printf("[ESP32] OVERCURRENT %.0f mA > limit %d — PWR OFF\n",
                   pwrCurrentMa, (int)pwrLimitMa);
   }
@@ -648,6 +670,7 @@ void setupBle() {
     RX_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
   rxCharacteristic->setCallbacks(new CommandCallbacks());
 
+  dataCharacteristic = service->createCharacteristic(DATA_UUID, NIMBLE_PROPERTY::NOTIFY);
   statusCharacteristic = service->createCharacteristic(STATUS_UUID, NIMBLE_PROPERTY::READ);
   statusCharacteristic->setValue(makeStatusJson().c_str());
 
