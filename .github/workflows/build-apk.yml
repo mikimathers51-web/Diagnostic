@@ -57,6 +57,14 @@ jobs:
           cp -n "$RUNNER_TEMP/android_scaffold/android/gradlew.bat" android/ 2>/dev/null || true
           cp -n "$RUNNER_TEMP/android_scaffold/android/gradle/wrapper/"* android/gradle/wrapper/ 2>/dev/null || true
           chmod +x android/gradlew
+          # Ikon launcher tidak ada di ZIP proyek: salin dari scaffold (tanpa menimpa)
+          for d in "$RUNNER_TEMP/android_scaffold/android/app/src/main/res/"mipmap-*; do
+            mkdir -p "android/app/src/main/res/$(basename "$d")"
+            cp -n "$d/"* "android/app/src/main/res/$(basename "$d")/" 2>/dev/null || true
+          done
+          test -f android/app/src/main/res/mipmap-hdpi/ic_launcher.png
+          # Plugin membutuhkan NDK 25
+          sed -i 's/ndkVersion = flutter.ndkVersion/ndkVersion = "25.1.8937393"/' android/app/build.gradle
           printf 'flutter.sdk=%s\n' "$FLUTTER_ROOT" > android/local.properties
 
       - name: Resolve dependencies
