@@ -1,98 +1,77 @@
-name: Build Android APK
+name: Build Diagnostic HP Android APK
 
 on:
-  push:
-    branches: [main, master]
-  pull_request:
-    branches: [main, master]
   workflow_dispatch:
+  push:
+    paths:
+      - 'Diagnostic_HP_Final_Target.zip'
+      - '.github/workflows/build-apk.yml'
+
+permissions:
+  contents: read
 
 jobs:
-  build:
+  build-apk:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Ekstrak ZIP
+      - name: Validate and extract project ZIP
+        shell: bash
         run: |
-          if [ ! -f pubspec.yaml ]; then
-            # buka ZIP, termasuk ZIP di dalam ZIP, di folder sementara
-            work=$(mktemp -d)
-            cp ./*.zip "$work/"
-            for level in 1 2 3; do
-              find "$work" -name "*.zip" | while read -r z; do
-                unzip -oq "$z" -d "${z%.zip}" && rm "$z"
-              done
-            done
-            p=$(find "$work" -name pubspec.yaml | head -n 1)
-            if [ -z "$p" ]; then
-              echo "::error::pubspec.yaml tidak ditemukan di dalam ZIP."
-              exit 1
-            fi
-            src=$(dirname "$p")
-            rm -rf "$src/.github"
-            cp -a "$src/." .
-          fi
-          ls -la
+          set -euo pipefail
+          ZIP='Diagnostic_HP_Final_Target.zip'
+          test -f "$ZIP" || { echo 'ZIP proyek tidak ditemukan di root repository.'; exit 1; }
+          unzip -t "$ZIP"
+          mkdir -p "$RUNNER_TEMP/diagnostic-source"
+          unzip -q "$ZIP" -d "$RUNNER_TEMP/diagnostic-source"
+          PUBSPEC="$(find "$RUNNER_TEMP/diagnostic-source" -type f -name pubspec.yaml -print -quit)"
+          test -n "$PUBSPEC" || { echo 'pubspec.yaml tidak ditemukan.'; exit 1; }
+          PROJECT_DIR="$(dirname "$PUBSPEC")"
+          rsync -a --delete --exclude='.git/' --exclude='.github/' "$PROJECT_DIR/" "$GITHUB_WORKSPACE/"
+          test -f pubspec.yaml
+          echo "Project root: $PROJECT_DIR"
 
-      - name: Setup Java
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: '17'
 
-      - name: Setup Flutter
+      - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: "3.24.5"
           channel: stable
+          flutter-version: '3.24.5'
           cache: true
 
-      - name: Scaffold Flutter Android platform files
+      - name: Ensure Android Gradle wrapper exists
+        shell: bash
         run: |
-          set -e
-          # Generate full Android platform tree without wiping our sources
-          flutter create --project-name diagnosa_hp --org com.diagnosahp --platforms=android /tmp/flutter_scaffold
-          # Merge generated platform files that we don't vendor fully
+          set -euo pipefail
+          flutter create --platforms=android --org com.diagnosahp --project-name diagnosa_hp "$RUNNER_TEMP/android_scaffold"
           mkdir -p android/gradle/wrapper
-          cp -n /tmp/flutter_scaffold/android/gradle/wrapper/* android/gradle/wrapper/ 2>/dev/null || true
-          cp -n /tmp/flutter_scaffold/android/gradlew android/ 2>/dev/null || true
-          cp -n /tmp/flutter_scaffold/android/gradlew.bat android/ 2>/dev/null || true
-          # Ensure default icon exists if missing
-          if [ ! -d android/app/src/main/res/mipmap-hdpi ]; then
-            cp -r /tmp/flutter_scaffold/android/app/src/main/res/mipmap-* android/app/src/main/res/ 2>/dev/null || true
-          fi
-          # Keep our AndroidManifest, build.gradle, MainActivity, styles
-          # Ensure local.properties is not required by flutter tool in CI
-          echo "flutter.sdk=$FLUTTER_ROOT" > android/local.properties
+          cp -n "$RUNNER_TEMP/android_scaffold/android/gradlew" android/ 2>/dev/null || true
+          cp -n "$RUNNER_TEMP/android_scaffold/android/gradlew.bat" android/ 2>/dev/null || true
+          cp -n "$RUNNER_TEMP/android_scaffold/android/gradle/wrapper/"* android/gradle/wrapper/ 2>/dev/null || true
+          chmod +x android/gradlew
+          printf 'flutter.sdk=%s\n' "$FLUTTER_ROOT" > android/local.properties
 
-      - name: Flutter pub get
+      - name: Resolve dependencies
         run: flutter pub get
 
-      - name: Analyze (non-blocking)
-        run: flutter analyze --no-fatal-infos || true
+      - name: Analyze Dart source
+        run: flutter analyze --no-pub
 
       - name: Build release APK
-        run: flutter build apk --release
+        run: flutter build apk --release --no-pub
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: diagnosa-hp-apk
+          name: Diagnostic-HP-Android-APK
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 30
-
-      - name: Release on tag
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: build/app/outputs/flutter-apk/app-release.apk
-          generate_release_notes: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-          

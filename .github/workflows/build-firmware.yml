@@ -1,0 +1,61 @@
+name: Build Diagnostic HP ESP32-S3 Firmware
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'Diagnostic_HP_Final_Target.zip'
+      - '.github/workflows/build-firmware.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-firmware:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate and extract firmware source
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP='Diagnostic_HP_Final_Target.zip'
+          test -f "$ZIP" || { echo 'ZIP proyek tidak ditemukan di root repository.'; exit 1; }
+          unzip -t "$ZIP"
+          mkdir -p "$RUNNER_TEMP/diagnostic-source"
+          unzip -q "$ZIP" -d "$RUNNER_TEMP/diagnostic-source"
+          INO="$(find "$RUNNER_TEMP/diagnostic-source" -type f -name 'DiagnosaHP_V2.ino' -print -quit)"
+          test -n "$INO" || { echo 'DiagnosaHP_V2.ino tidak ditemukan.'; exit 1; }
+          mkdir -p "$RUNNER_TEMP/DiagnosaHP_V2"
+          cp "$INO" "$RUNNER_TEMP/DiagnosaHP_V2/DiagnosaHP_V2.ino"
+
+      - name: Set up Arduino CLI
+        uses: arduino/setup-arduino-cli@v2
+
+      - name: Install ESP32 platform and libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          arduino-cli config init
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@3.0.7
+          arduino-cli lib install 'NimBLE-Arduino'
+
+      - name: Compile ESP32-S3 firmware
+        run: |
+          arduino-cli compile \
+            --fqbn esp32:esp32:esp32s3 \
+            --warnings all \
+            --output-dir "$RUNNER_TEMP/firmware-build" \
+            "$RUNNER_TEMP/DiagnosaHP_V2"
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Diagnostic-HP-ESP32-S3-Firmware
+          path: ${{ runner.temp }}/firmware-build/*.bin
+          if-no-files-found: error
+          retention-days: 30
